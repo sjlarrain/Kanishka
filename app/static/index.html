@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tempest Weather Station</title>
+  <style>
+    :root { --bg: #1a1b26; --card: #24283b; --text: #c0caf5; --muted: #565f89; --accent: #7aa2f7; --green: #9ece6a; --red: #f7768e; }
+    * { box-sizing: border-box; }
+    body { font-family: system-ui, sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 1rem; line-height: 1.5; }
+    h1 { font-size: 1.5rem; margin-top: 0; }
+    h2 { font-size: 1.1rem; color: var(--accent); margin: 1.25rem 0 0.5rem; }
+    section { background: var(--card); border-radius: 8px; padding: 1rem; margin-bottom: 1rem; max-width: 640px; }
+    input[type="text"], input[type="number"], input[type="datetime-local"] { width: 100%; max-width: 280px; padding: 0.4rem 0.6rem; border: 1px solid var(--muted); border-radius: 4px; background: var(--bg); color: var(--text); }
+    select { padding: 0.4rem 0.6rem; border-radius: 4px; background: var(--bg); color: var(--text); border: 1px solid var(--muted); }
+    button { padding: 0.45rem 0.9rem; border-radius: 4px; border: none; background: var(--accent); color: var(--bg); cursor: pointer; font-weight: 600; }
+    button:hover { filter: brightness(1.1); }
+    button.secondary { background: var(--muted); color: var(--text); }
+    button.danger { background: var(--red); color: #fff; }
+    .row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-bottom: 0.5rem; }
+    .msg { margin-top: 0.5rem; padding: 0.5rem; border-radius: 4px; font-size: 0.9rem; }
+    .msg.ok { background: rgba(158, 206, 106, 0.2); color: var(--green); }
+    .msg.err { background: rgba(247, 118, 142, 0.2); color: var(--red); }
+    .msg.info { background: rgba(122, 162, 247, 0.2); color: var(--accent); }
+    ul.stations { list-style: none; padding: 0; margin: 0; }
+    ul.stations li { display: flex; align-items: center; justify-content: space-between; padding: 0.35rem 0; border-bottom: 1px solid var(--muted); }
+    ul.stations li:last-child { border-bottom: none; }
+    a.download { display: inline-block; margin-top: 0.5rem; padding: 0.45rem 0.9rem; background: var(--green); color: var(--bg); text-decoration: none; border-radius: 4px; font-weight: 600; }
+    a.download:hover { filter: brightness(1.1); }
+    .page-wrap { display: grid; grid-template-columns: minmax(0, 640px) 1fr; gap: 1.5rem; align-items: start; max-width: 1400px; margin: 0 auto; }
+    .left-col { min-width: 0; }
+    .right-col { position: sticky; top: 1rem; }
+    .observations-panel { background: var(--card); border-radius: 8px; padding: 1rem; max-height: calc(100vh - 2rem); overflow: hidden; display: flex; flex-direction: column; }
+    .observations-panel h2 { margin-top: 0; }
+    .observations-list { overflow-y: auto; flex: 1; min-height: 200px; }
+    .obs-item { padding: 0.6rem; border-bottom: 1px solid var(--muted); font-size: 0.9rem; }
+    .obs-item:last-child { border-bottom: none; }
+    .obs-time { color: var(--accent); font-weight: 600; }
+    .obs-meta { color: var(--muted); font-size: 0.85rem; margin-top: 0.2rem; }
+    .obs-fields { margin-top: 0.35rem; display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; }
+    .obs-fields span { color: var(--text); }
+    @media (max-width: 900px) { .page-wrap { grid-template-columns: 1fr; } .right-col { position: static; } }
+  </style>
+</head>
+<body>
+  <h1>Tempest Weather Station</h1>
+
+  <div class="page-wrap">
+  <div class="left-col">
+  <section>
+    <h2>Settings</h2>
+    <p class="muted" id="tokenHint">Token is saved in the database. Enter it once; no need to submit again unless you change it.</p>
+    <div class="row">
+      <label>API Token</label>
+      <input type="password" id="token" placeholder="Paste your Tempest API token">
+      <button onclick="saveToken()">Save token</button>
+    </div>
+    <div class="row">
+      <label>Poll interval (minutes)</label>
+      <input type="number" id="pollMinutes" min="1" max="1440" value="15">
+      <button onclick="savePollInterval()">Save</button>
+    </div>
+    <div id="settingsMsg"></div>
+    <h2 style="margin-top: 1.25rem;">Danger zone</h2>
+    <p class="muted">Clear all data (observations, token, stations) and restart from zero.</p>
+    <button class="danger" onclick="resetDatabase()">Reset database – clear everything</button>
+    <div id="resetMsg"></div>
+  </section>
+
+  <section>
+    <h2>Observed stations</h2>
+    <p class="muted">Add at least one station to start collecting data.</p>
+    <div class="row">
+      <button class="secondary" onclick="loadMyStations()">Load my stations</button>
+      <select id="myStations" style="max-width: 220px;"><option value="">-- Select station to add --</option></select>
+      <button onclick="addSelectedStation()">Add selected</button>
+    </div>
+    <div class="row">
+      <input type="number" id="newStationId" placeholder="Or enter Station ID">
+      <button onclick="addStationById()">Add by ID</button>
+    </div>
+    <ul class="stations" id="observedList"></ul>
+    <div class="row" style="margin-top: 0.5rem;">
+      <button class="danger" onclick="clearAllStations()">Remove all stations</button>
+    </div>
+    <div id="stationsMsg"></div>
+  </section>
+
+  <section>
+    <h2>Pull historic data</h2>
+    <p>Fill the database with past observations (from 12:00 am each day). Duplicates are skipped automatically.</p>
+    <div class="row">
+      <label>From date</label>
+      <input type="date" id="backfillFrom">
+    </div>
+    <div class="row">
+      <label>To date</label>
+      <input type="date" id="backfillTo">
+    </div>
+    <div class="row">
+      <label>Periodicity</label>
+      <select id="backfillPeriod">
+        <option value="1">1 minute</option>
+        <option value="15" selected>15 minutes</option>
+        <option value="60">1 hour</option>
+      </select>
+    </div>
+    <button onclick="runBackfill()">Pull historic observations</button>
+    <div id="backfillMsg"></div>
+  </section>
+
+  <section>
+    <h2>Download data</h2>
+    <p class="muted">Select which stations and the date period to include in the export.</p>
+    <div class="row">
+      <label>From date</label>
+      <input type="date" id="excelFrom">
+    </div>
+    <div class="row">
+      <label>To date</label>
+      <input type="date" id="excelTo">
+    </div>
+    <div id="downloadStations"></div>
+    <button onclick="downloadExcel()" style="margin-top: 0.5rem; padding: 0.45rem 0.9rem; background: var(--green); color: var(--bg); border: none; border-radius: 4px; cursor: pointer; font-weight: 600;">Download selected as Excel (.xlsx)</button>
+    <div id="downloadMsg"></div>
+  </section>
+
+  </div>
+  <div class="right-col">
+  <section class="observations-panel">
+    <h2>Observations</h2>
+    <p class="muted">Most recent first. <button type="button" class="secondary" onclick="loadObservations()" style="margin-left: 0.25rem;">Refresh</button></p>
+    <div class="observations-list" id="observationsList">
+      <p class="muted">Loading…</p>
+    </div>
+  </section>
+  </div>
+  </div>
+
+  <script>
+    const API = "";
+    function get(url) { return fetch(API + url).then(r => r.json()); }
+    function post(url, body) { return fetch(API + url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then(r => r.json()); }
+    function put(url, body) { return fetch(API + url, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then(r => r.json()); }
+    function del(url) { return fetch(API + url, { method: "DELETE" }).then(r => r.json()); }
+
+    function msg(elId, text, type) {
+      const el = document.getElementById(elId);
+      if (!el) return;
+      el.textContent = text;
+      el.className = "msg " + (type || "info");
+    }
+
+    async function loadSettings() {
+      const s = await get("/api/settings");
+      document.getElementById("pollMinutes").value = s.poll_interval_minutes || 15;
+      document.getElementById("token").placeholder = s.token_set ? "••••••••" : "Paste your Tempest API token";
+      const hint = document.getElementById("tokenHint");
+      if (hint) hint.textContent = s.token_set
+        ? "Token is saved in the database. You don’t need to enter it again unless you change it."
+        : "Token is saved in the database. Enter it once and click Save; no need to submit every time.";
+    }
+
+    async function saveToken() {
+      const token = document.getElementById("token").value.trim();
+      if (!token) { msg("settingsMsg", "Enter a token.", "err"); return; }
+      const r = await put("/api/settings/token", { token });
+      if (r.ok) { msg("settingsMsg", "Token saved.", "ok"); document.getElementById("token").value = ""; document.getElementById("token").placeholder = "••••••••"; }
+      else msg("settingsMsg", r.error || "Failed", "err");
+    }
+
+    async function savePollInterval() {
+      const min = parseInt(document.getElementById("pollMinutes").value, 10);
+      if (isNaN(min) || min < 1 || min > 1440) { msg("settingsMsg", "Enter 1–1440.", "err"); return; }
+      const r = await put("/api/settings/poll_interval", { poll_interval_minutes: min });
+      if (r.ok) msg("settingsMsg", "Poll interval saved.", "ok");
+      else msg("settingsMsg", r.error || "Failed", "err");
+    }
+
+    async function resetDatabase() {
+      if (!confirm("Clear ALL data? This will remove:\n• All observations\n• Saved token\n• All observed stations\n\nYou will need to enter your token and add stations again. This cannot be undone.")) return;
+      try {
+        const r = await post("/api/settings/reset-database", {});
+        if (r.ok) {
+          msg("resetMsg", r.message || "Database cleared. Reloading…", "ok");
+          setTimeout(function() { location.reload(); }, 1500);
+        } else {
+          msg("resetMsg", r.detail || r.error || "Failed", "err");
+        }
+      } catch (e) {
+        msg("resetMsg", e.message || "Failed", "err");
+      }
+    }
+
+    async function loadObserved() {
+      const r = await get("/api/stations/observed");
+      const ul = document.getElementById("observedList");
+      ul.innerHTML = "";
+      (r.stations || []).forEach(s => {
+        const sid = s.station_id;
+        const name = s.name || ("Station " + sid);
+        const li = document.createElement("li");
+        li.innerHTML = `<span>${name} (${sid})</span><button class="danger" onclick="removeStation(${sid})">Remove</button>`;
+        ul.appendChild(li);
+      });
+      updateDownloadSection(r.stations || []);
+    }
+
+    function updateDownloadSection(stations) {
+      const container = document.getElementById("downloadStations");
+      if (!container) return;
+      container.innerHTML = "";
+      if (!stations.length) {
+        container.innerHTML = "<p class=\"muted\">Add observed stations above, then select which to include in the download.</p>";
+        return;
+      }
+      stations.forEach(s => {
+        const sid = s.station_id;
+        const name = s.name || ("Station " + sid);
+        const label = document.createElement("label");
+        label.className = "row";
+        label.style.marginBottom = "0.25rem";
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.value = sid;
+        cb.checked = true;
+        cb.dataset.sid = sid;
+        label.appendChild(cb);
+        label.appendChild(document.createTextNode(" " + name + " (" + sid + ")"));
+        container.appendChild(label);
+      });
+    }
+
+    async function loadMyStations() {
+      try {
+        const r = await get("/api/stations/mine");
+        const sel = document.getElementById("myStations");
+        sel.innerHTML = "<option value=''>-- Select station to add --</option>";
+        (r.stations || []).forEach(s => {
+          const opt = document.createElement("option");
+          opt.value = s.station_id;
+          opt.textContent = (s.name || "Station") + " (" + s.station_id + ")";
+          sel.appendChild(opt);
+        });
+        msg("stationsMsg", "Stations loaded. Select one and click Add.", "info");
+      } catch (e) {
+        msg("stationsMsg", e.message || "Failed to load stations. Is your token set?", "err");
+      }
+    }
+
+    function addSelectedStation() {
+      const sel = document.getElementById("myStations");
+      const sid = parseInt(sel.value, 10);
+      if (!sid) { msg("stationsMsg", "Select a station first.", "err"); return; }
+      addStation(sid);
+    }
+
+    function addStationById() {
+      const sid = parseInt(document.getElementById("newStationId").value, 10);
+      if (isNaN(sid)) { msg("stationsMsg", "Enter a valid station ID.", "err"); return; }
+      addStation(sid);
+    }
+
+    async function addStation(sid) {
+      const r = await post("/api/stations/observed", { station_id: sid });
+      if (r.ok) {
+        loadObserved();
+        if (r.duplicate || (r.message && r.message.toLowerCase().indexOf("duplicate") !== -1))
+          msg("stationsMsg", r.message || "Duplicate: this station is already in the list.", "info");
+        else
+          msg("stationsMsg", "Station added.", "ok");
+      } else {
+        msg("stationsMsg", r.detail?.msg || r.detail || r.error || "Failed", "err");
+      }
+    }
+
+    async function removeStation(sid) {
+      try {
+        const res = await fetch(API + "/api/stations/observed/" + sid, { method: "DELETE" });
+        const r = await res.json().catch(() => ({}));
+        if (res.ok && r.ok) { loadObserved(); msg("stationsMsg", "Station removed.", "ok"); }
+        else msg("stationsMsg", r.detail || r.error || "Failed", "err");
+      } catch (e) {
+        msg("stationsMsg", e.message || "Failed", "err");
+      }
+    }
+
+    async function clearAllStations() {
+      if (!confirm("Remove all observed stations? You can add new IDs afterward.")) return;
+      try {
+        const res = await fetch(API + "/api/stations/observed", { method: "DELETE" });
+        const r = await res.json().catch(() => ({}));
+        if (res.ok && r.ok) { loadObserved(); msg("stationsMsg", r.message || "All stations removed. Add new ones.", "ok"); }
+        else msg("stationsMsg", r.detail || r.error || "Failed", "err");
+      } catch (e) {
+        msg("stationsMsg", e.message || "Failed", "err");
+      }
+    }
+
+    function downloadExcel() {
+      document.getElementById("downloadMsg").textContent = "";
+      const checkboxes = document.querySelectorAll("#downloadStations input[type=checkbox]:checked");
+      const ids = Array.from(checkboxes).map(cb => cb.value);
+      if (ids.length === 0) {
+        msg("downloadMsg", "Select at least one station to download.", "err");
+        return;
+      }
+      let url = "/api/observations/excel?station_ids=" + encodeURIComponent(ids.join(","));
+      const dateFrom = document.getElementById("excelFrom").value;
+      const dateTo = document.getElementById("excelTo").value;
+      if (dateFrom) url += "&date_from=" + encodeURIComponent(dateFrom);
+      if (dateTo) url += "&date_to=" + encodeURIComponent(dateTo);
+      window.location.href = url;
+    }
+
+    async function runBackfill() {
+      const fromVal = document.getElementById("backfillFrom").value;
+      const toVal = document.getElementById("backfillTo").value;
+      if (!fromVal || !toVal) { msg("backfillMsg", "Set From and To date.", "err"); return; }
+      msg("backfillMsg", "Pulling…", "info");
+      try {
+        const r = await post("/api/observations/backfill", {
+          time_start: fromVal + " 00:00:00",
+          time_end: toVal + " 23:59:59",
+          periodicity_minutes: parseInt(document.getElementById("backfillPeriod").value, 10)
+        });
+        if (r.ok) {
+          let t = "Inserted: " + (r.inserted || 0);
+          if (r.duplicates_skipped > 0) t += ". Duplicates skipped: " + r.duplicates_skipped;
+          msg("backfillMsg", t, r.duplicates_skipped > 0 ? "info" : "ok");
+        } else {
+          msg("backfillMsg", r.detail?.msg || r.detail || r.error || "Failed", "err");
+        }
+      } catch (e) {
+        msg("backfillMsg", e.message || "Request failed", "err");
+      }
+    }
+
+    function formatObsPayload(payload) {
+      if (!payload || typeof payload !== "object") return [];
+      var parts = [];
+      var keys = ["air_temperature", "relative_humidity", "wind_avg", "wind_gust", "pressure", "solar_radiation", "uv", "precip"];
+      keys.forEach(function(k) {
+        if (payload[k] != null && payload[k] !== "") parts.push(k.replace(/_/g, " ") + ": " + payload[k]);
+      });
+      if (parts.length === 0 && payload.obs && Array.isArray(payload.obs) && payload.obs.length > 1) {
+        var o = payload.obs;
+        if (o[7] != null) parts.push("air temp: " + o[7]);
+        if (o[8] != null) parts.push("humidity: " + o[8]);
+        if (o[2] != null) parts.push("wind avg: " + o[2]);
+      }
+      return parts;
+    }
+
+    async function loadObservations() {
+      var el = document.getElementById("observationsList");
+      if (!el) return;
+      el.innerHTML = "<p class=\"muted\">Loading…</p>";
+      try {
+        var r = await get("/api/observations?limit=200");
+        var obs = r.observations || [];
+        if (obs.length === 0) {
+          el.innerHTML = "<p class=\"muted\">No observations yet. Add stations and wait for polling or run a historic backfill.</p>";
+          return;
+        }
+        el.innerHTML = "";
+        obs.forEach(function(row) {
+          var payload = row.payload || {};
+          if (typeof payload === "string") try { payload = JSON.parse(payload); } catch (e) { payload = {}; }
+          var time = row.observed_at_utc ? new Date(row.observed_at_utc * 1000).toLocaleString() : "";
+          var fields = formatObsPayload(payload);
+          var div = document.createElement("div");
+          div.className = "obs-item";
+          div.innerHTML = "<div class=\"obs-time\">" + time + "</div><div class=\"obs-meta\">Station " + (row.station_id || "?") + "</div>" + (fields.length ? "<div class=\"obs-fields\"><span>" + fields.join("</span><span>") + "</span></div>" : "");
+          el.appendChild(div);
+        });
+      } catch (e) {
+        el.innerHTML = "<p class=\"muted\">Could not load observations.</p>";
+      }
+    }
+
+    loadSettings();
+    loadObserved();
+    loadObservations();
+  </script>
+</body>
+</html>
